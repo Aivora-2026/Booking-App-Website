@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Book an Appointment</title>
+<meta name="description" content="Trusted Care, Every Time. Book your appointment online.">
+
+<!--
+  ============================================================
+  SAF CLINIC — APPOINTMENT BOOKING APP
+  ============================================================
+  Free-tool stack: plain HTML/CSS/JS + Supabase (backend) + Google Fonts.
+  Deploy as-is on GitHub Pages. No build step required.
+
+  ------------------------------------------------------------
+  1) SUPABASE SETUP — run this SQL in your Supabase SQL Editor
+  ------------------------------------------------------------
+
+  create table "SAFAppointment" (
+    id uuid default gen_random_uuid() primary key,
+    reference text not null,
+    patient_name text not null,
+    phone text not null,
+    service text not null,
+    appointment_date date not null,
+    appointment_time text not null,
+    notes text,
+    created_at timestamp with time zone default now()
+  );
+
+  alter table "SAFAppointment" enable row level security;
+
+  -- Allow anyone (the public website) to INSERT a new appointment,
+  -- but nobody can SELECT/read other people's bookings from the browser.
+  create policy "Public can insert appointments"
+    on "SAFAppointment" for insert
+    to anon
+    with check (true);
+
+  -- View your bookings from the Supabase Table Editor / dashboard directly.
+  -- NOTE: mixed-case table name — always wrap in double quotes in SQL,
+  -- e.g. select * from "SAFAppointment";
+
+  ------------------------------------------------------------
+  1b) SETTINGS + SERVICES TABLES — power the Admin Panel (admin.html)
+  ------------------------------------------------------------
+
+  create table "SAFSettings" (
+    id int primary key default 1,
+    clinic_name text not null default 'My Clinic',
+    tagline text not null default 'Trusted Care, Every Time',
+    opening_time text not null default '09:00',   -- 24hr HH:MM
+    closing_time text not null default '18:00',   -- 24hr HH:MM
+    working_days text not null default 'Mon – Sat',
+    closed_note text not null default 'Sunday: Closed',
+    updated_at timestamp with time zone default now(),
+    constraint single_row check (id = 1)
+  );
+  insert into "SAFSettings" (id) values (1);
+
+  create table "SAFServices" (
+    id uuid default gen_random_uuid() primary key,
+    name text not null,
+    price numeric not null default 0,
+    description text,
+    is_active boolean not null default true,
+    sort_order int not null default 0,
+    created_at timestamp with time zone default now()
+  );
+
+  alter table "SAFSettings" enable row level security;
+  alter table "SAFServices" enable row level security;
+
+  -- Public website can READ settings + services (no login needed to view the site)
+  create policy "Public can read settings" on "SAFSettings" for select to anon using (true);
+  create policy "Public can read services" on "SAFServices" for select to anon using (true);
+
+  -- Only a logged-in admin (via admin.html) can add/edit/delete
+  create policy "Admin can update settings" on "SAFSettings" for update to authenticated using (true) with check (true);
+  create policy "Admin can manage services" on "SAFServices" for all to authenticated using (true) with check (true);
+
+  ------------------------------------------------------------
+  1c) CREATE YOUR ADMIN LOGIN
+  ------------------------------------------------------------
+  -- In Supabase Dashboard → Authentication → Users → Add user
+  -- Create one user with an email + password. Use those to log into admin.html.
+  -- (Disable "public sign-ups" in Authentication → Settings so only you can log in.)
+
+  ------------------------------------------------------------
+  2) PLUG IN YOUR SUPABASE PROJECT — see TODO below (search "TODO")
+     Both index.html and admin.html need the same SUPABASE_URL / ANON_KEY.
+  ------------------------------------------------------------
+-->
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+  :root{
+    --bg:#F7FAF9; --bg-alt:#EEF5F3; --ink:#14302D; --ink-soft:#4B6663; --line:#DCE8E5;
+    --teal-deep:#0F6E6E; --teal:#17948C; --teal-light:#6FC2B9; --teal-tint:#E4F3F1;
+    --navy:#0B3B3C; --white:#FFF; --red:#C8402F;
+    --font-display:'Newsreader',Georgia,serif; --font-body:'Inter',-apple-system,sans-serif;
+    --radius-sm:10px; --radius-md:16px; --radius-lg:24px;
+    --shadow-sm:0 1px 3px rgba(15,53,50,.08); --shadow-md:0 8px 24px rgba(15,53,50,.10);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{font-family:var(--font-body);background:var(--bg);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased}
+  img,svg{max-width:100%;display:block}
+  a{color:inherit} button{font-family:inherit;cursor:pointer}
+  :focus-visible{outline:2px solid var(--teal-deep);outline-offset:3px}
+  .wrap{max-width:1160px;margin:0 auto;padding:0 24px}
+  h1,h2,h3,h4{font-family:var(--font-display);font-weight:600;line-height:1.15}
+  .eyebrow{font-size:.85rem;font-weight:600;color:var(--teal-deep)}
+  .section{padding:80px 0}
+  .section-alt{background:var(--bg-alt)}
+  .section-head{max-width:60ch;margin-bottom:40px}
+  .section-head h2{font-size:clamp(1.7rem,3vw,2.4rem);margin-top:8px}
+
+  /* top bar */
+  .topbar{background:var(--navy);color:#CFE7E3;font-size:.82rem}
+  .topbar .wrap{display:flex;justify-content:space-between;gap:16px;padding-top:9px;padding-bottom:9px;flex-wrap:wrap}
+  .topbar a{text-decoration:none;font-weight:600;color:#fff}
+
+  /* header */
+  header.site{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .nav{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;max-width:1160px;margin:0 auto}
+  .brand{display:flex;align-items:center;gap:12px}
+  .brand-mark{width:44px;height:44px;border-radius:12px;background:linear-gradient(160deg,var(--teal),var(--teal-deep));color:#fff;display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-weight:600;flex-shrink:0}
+  .brand-text .name{font-family:var(--font-display);font-weight:600;font-size:1.2rem;line-height:1.1}
+  .brand-text .tag{font-size:.72rem;color:var(--ink-soft)}
+  .nav-links{display:flex;align-items:center;gap:30px}
+  .nav-link{font-size:.92rem;font-weight:600;color:var(--ink-soft);text-decoration:none}
+  .nav-link:hover{color:var(--teal-deep)}
+  .nav-cta,.btn-primary{background:var(--teal-deep);color:#fff;border:none;padding:12px 24px;border-radius:999px;font-weight:600;font-size:.92rem;transition:background .2s,transform .15s}
+  .nav-cta:hover,.btn-primary:hover{background:var(--teal);transform:translateY(-1px)}
+  .btn-ghost{background:transparent;color:var(--teal-deep);border:1.5px solid var(--teal-deep);padding:11px 24px;border-radius:999px;font-weight:600;font-size:.92rem}
+  .btn-ghost:hover{background:var(--teal-tint)}
+
+  /* scrolling ticker */
+  .ticker{background:#D7F0DF;color:var(--teal-deep);border-bottom:1px solid #BFE3CB;overflow:hidden;white-space:nowrap}
+  .ticker-track{display:flex;width:max-content;animation:ticker 40s linear infinite}
+  .ticker:hover .ticker-track{animation-play-state:paused}
+  .ticker-group{display:flex;flex-shrink:0}
+  .ticker-group span{padding:11px 0;font-size:.9rem;font-weight:600;display:flex;align-items:center}
+  .ticker-group span::after{content:"";width:7px;height:7px;border-radius:50%;background:#3FAE7A;margin:0 28px}
+  @keyframes ticker{to{transform:translateX(-50%)}}
+
+  /* hero */
+  .hero-band{background:linear-gradient(115deg,var(--navy) 0%,var(--teal-deep) 70%,var(--teal) 100%);color:#fff;overflow:hidden}
+  .hero{display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center;padding:72px 24px 80px}
+  .hero .eyebrow{color:var(--teal-light)}
+  .hero h1{color:#fff;font-size:clamp(2.2rem,4.6vw,3.6rem);margin:14px 0 18px}
+  .hero p.lead{color:#D6EEEA;font-size:1.08rem;max-width:50ch;margin-bottom:30px}
+  .hero-actions{display:flex;gap:14px;flex-wrap:wrap}
+  .hero .btn-primary{background:#fff;color:var(--teal-deep)}
+  .hero .btn-primary:hover{background:var(--teal-tint)}
+  .hero .btn-ghost{color:#fff;border-color:rgba(255,255,255,.55)}
+  .hero .btn-ghost:hover{background:rgba(255,255,255,.12)}
+  .hero-art{position:relative}
+  .hero-art .art{width:100%;border-radius:var(--radius-lg);background:#EAF6F4}
+  .status-card{position:absolute;left:-28px;bottom:-26px;background:#fff;color:var(--ink);border-radius:var(--radius-md);padding:16px 20px;box-shadow:var(--shadow-md);min-width:210px}
+  .status-card .row{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:.78rem;font-weight:600;color:var(--ink-soft)}
+  .dot{width:9px;height:9px;border-radius:50%;background:#3FAE7A;box-shadow:0 0 0 4px rgba(63,174,122,.2)}
+  .status-card .big{font-family:var(--font-display);font-size:1.3rem}
+  .status-card .sub{font-size:.8rem;color:var(--ink-soft)}
+  .pulse{display:none}
+
+  /* trust strip */
+  .strip{background:#fff;border-bottom:1px solid var(--line)}
+  .strip .wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:18px;padding-top:26px;padding-bottom:26px}
+  .strip div{display:flex;align-items:center;gap:12px;font-size:.92rem;font-weight:600}
+  .strip svg{width:34px;height:34px;color:var(--teal-deep);flex-shrink:0}
+
+  /* about */
+  .about{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+  .about .art{border-radius:var(--radius-lg);background:var(--teal-tint)}
+  .about h2{font-size:clamp(1.7rem,3vw,2.4rem);margin:8px 0 16px}
+  .about p{color:var(--ink-soft);margin-bottom:14px;max-width:56ch}
+  .ticks{list-style:none;margin:18px 0 26px}
+  .ticks li{display:flex;gap:10px;padding:6px 0;font-weight:500}
+  .ticks li::before{content:"";width:20px;height:20px;border-radius:50%;flex-shrink:0;margin-top:2px;background:var(--teal-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230F6E6E' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") center/12px no-repeat}
+
+  /* services (from Supabase) */
+  .services-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;align-items:stretch}
+  .service-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius-md);display:flex;flex-direction:column;gap:10px;padding:22px;transition:box-shadow .2s,transform .2s}
+  .service-card:hover{transform:translateY(-3px);box-shadow:var(--shadow-md)}
+  .service-card .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .service-card h3{font-size:1.05rem}
+  .service-card .price{font-weight:700;color:var(--teal-deep);white-space:nowrap}
+  .service-card p{color:var(--ink-soft);font-size:.9rem;flex-grow:1}
+  .service-card .book-link{align-self:flex-start;font-size:.85rem;margin-top:4px;font-weight:600;color:var(--teal-deep);background:none;border:none;padding:0}
+  .service-card .book-link:hover{text-decoration:underline}
+
+  /* why choose */
+  .three{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px}
+  .three .item{background:#fff;border-radius:var(--radius-lg);padding:30px;border:1px solid var(--line)}
+  .three svg{width:48px;height:48px;color:var(--teal-deep);margin-bottom:16px}
+  .three h3{font-size:1.25rem;margin-bottom:8px}
+  .three p{color:var(--ink-soft);font-size:.94rem}
+
+  .photo{width:100%;height:auto;border-radius:var(--radius-lg);background:var(--teal-tint);object-fit:cover}
+  .hero-art .photo{box-shadow:0 20px 50px rgba(0,0,0,.28)}
+  .three .item.pic{padding:0;overflow:hidden}
+  .three .item.pic .photo{border-radius:0;aspect-ratio:10/7}
+  .three .item.pic .txt{padding:22px 26px 28px}
+
+  /* support services */
+  .support{background:var(--navy);color:#fff}
+  .support .eyebrow{color:var(--teal-light)} .support h2{color:#fff}
+  .icons{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:18px}
+  .icons div{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-md);padding:24px 16px;text-align:center;font-weight:600;font-size:.92rem}
+  .icons svg{width:40px;height:40px;margin:0 auto 12px;color:var(--teal-light)}
+
+  /* booking */
+  .booking-layout{display:grid;grid-template-columns:1.3fr .9fr;gap:32px;align-items:start}
+  .card{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);padding:32px;box-shadow:var(--shadow-sm)}
+  .field{margin-bottom:18px}
+  .field label{display:block;font-size:.85rem;font-weight:600;margin-bottom:7px}
+  .field .hint{font-size:.78rem;color:var(--ink-soft);font-weight:400;margin-left:4px}
+  .field input,.field select,.field textarea{width:100%;padding:12px 14px;border:1.5px solid var(--line);border-radius:var(--radius-sm);font-family:inherit;font-size:.95rem;background:var(--bg);color:var(--ink)}
+  .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--teal);background:#fff;outline:none}
+  .field textarea{resize:vertical;min-height:80px}
+  .field-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .error-text{color:#B5493A;font-size:.8rem;margin-top:6px;display:none}
+  .field.invalid input,.field.invalid select{border-color:#B5493A}
+  .field.invalid .error-text{display:block}
+  .submit-btn{width:100%;background:var(--teal-deep);color:#fff;border:none;padding:15px;border-radius:999px;font-weight:700;font-size:.98rem;margin-top:6px}
+  .submit-btn:hover:not(:disabled){background:var(--teal)}
+  .submit-btn:disabled{opacity:.6;cursor:not-allowed}
+  .form-note{font-size:.78rem;color:var(--ink-soft);margin-top:14px;text-align:center}
+  .summary-card h3{font-size:1.25rem;margin-bottom:14px}
+  .summary-list{list-style:none}
+  .summary-list li{display:flex;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:.92rem}
+  .summary-list li:last-child{border-bottom:none}
+  .summary-list .ico{color:var(--teal-deep);font-weight:700}
+  .confirm{display:none;text-align:center;padding:20px 8px}
+  .confirm.show{display:block}
+  .confirm .check{width:64px;height:64px;border-radius:50%;background:var(--teal-tint);display:flex;align-items:center;justify-content:center;margin:0 auto 18px}
+  .confirm h3{font-size:1.4rem;margin-bottom:8px}
+  .confirm p{color:var(--ink-soft);margin-bottom:18px}
+  .ref-code{display:inline-block;background:var(--teal-tint);color:var(--teal-deep);font-weight:700;letter-spacing:.04em;padding:10px 20px;border-radius:999px;font-size:1.05rem;margin-bottom:18px}
+
+  /* clinic info */
+  .info-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px}
+  .info-card{background:#fff;border:1px solid var(--line);border-top:3px solid var(--teal);border-radius:var(--radius-md);padding:24px}
+  .info-card h3{font-size:1.15rem;margin-bottom:10px;color:var(--teal-deep)}
+  .info-card p{color:var(--ink-soft);font-size:.94rem}
+
+  /* call banner + footer */
+  .callbar{background:var(--teal-deep);color:#fff;padding:40px 0}
+  .callbar .wrap{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+  .callbar h2{color:#fff;font-size:1.7rem}
+  .callbar .btn-primary{background:#fff;color:var(--teal-deep)}
+  footer{background:var(--navy);color:#EAF5F3;padding:56px 0 28px}
+  .foot-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;gap:32px;margin-bottom:32px}
+  footer h4{font-size:1.15rem;margin-bottom:12px;color:#fff}
+  footer p,footer li{font-size:.9rem;color:#CFE7E3;line-height:1.8}
+  footer ul{list-style:none} footer a{text-decoration:none} footer a:hover{text-decoration:underline}
+  .foot-bottom{border-top:1px solid rgba(255,255,255,.15);padding-top:20px;font-size:.8rem;color:#9FC9C3;text-align:center}
+
+  @media (max-width:900px){
+    .hero,.about,.booking-layout{grid-template-columns:1fr}
+    .hero{padding:48px 24px 64px}
+    .status-card{left:12px;bottom:-22px}
+    .foot-grid{grid-template-columns:1fr 1fr}
+    .nav-links{display:none}
+    .section{padding:56px 0}
+  }
+  @media (max-width:560px){ .field-row,.foot-grid{grid-template-columns:1fr} .topbar .wrap{justify-content:center;text-align:center} }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important} html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<!-- Icon sprite (inline, no external images) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M8 15h8"/></symbol>
+  <symbol id="i-amb" viewBox="0 0 24 24"><path d="M2 16V7h11v9M13 10h4l4 4v2h-2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M7.5 9v4M5.5 11h4"/></symbol>
+  <symbol id="i-pill" viewBox="0 0 24 24"><rect x="2.5" y="8.5" width="19" height="7" rx="3.5" transform="rotate(-35 12 12)"/><path d="M9 9l6 6"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M7 10h3l1.5-3 2 6L15 10h2"/></symbol>
+</svg>
+
+<!-- ============ HEADER ============ -->
+<header class="site">
+  <nav class="nav wrap">
+    <div class="brand">
+      <div class="brand-mark" id="brand-mark"></div>
+      <div class="brand-text">
+        <div class="name" id="site-name"></div>
+        <div class="tag" id="site-tag"></div>
+      </div>
+    </div>
+    <div class="nav-links">
+      <a href="#about" class="nav-link">About</a>
+      <a href="#services" class="nav-link">Services</a>
+      <a href="#support" class="nav-link">Support</a>
+      <a href="#clinic-info" class="nav-link">Clinic Info</a>
+    </div>
+    <button class="nav-cta" onclick="document.getElementById('booking').scrollIntoView({behavior:'smooth'})">Book Appointment</button>
+  </nav>
+</header>
+
+<!-- ============ SCROLLING TICKER ============ -->
+<div class="ticker" aria-label="Our care areas">
+  <div class="ticker-track">
+    <div class="ticker-group"><span>Advanced Healthcare</span><span>Experienced Doctors</span><span>General Medicine</span><span>Pediatric Care</span><span>Women's Health</span><span>Pain Management</span><span>Laboratory Services</span><span>Pharmacy</span><span>Online Appointments</span><span>Compassionate Care</span></div>
+    <div class="ticker-group" aria-hidden="true"><span>Advanced Healthcare</span><span>Experienced Doctors</span><span>General Medicine</span><span>Pediatric Care</span><span>Women's Health</span><span>Pain Management</span><span>Laboratory Services</span><span>Pharmacy</span><span>Online Appointments</span><span>Compassionate Care</span></div>
+  </div>
+</div>
+
+
+<!-- ============ HERO ============ -->
+<div class="hero-band">
+  <section class="wrap hero">
+    <div>
+      <span class="eyebrow" id="hero-eyebrow"></span>
+      <h1>Care that feels personal. People you can trust.</h1>
+      <p class="lead">When it comes to health, people want someone who actually listens. Book a consultation, checkup, or follow-up in under a minute and we'll take it from there.</p>
+      <div class="hero-actions">
+        <button class="btn-primary" onclick="document.getElementById('booking').scrollIntoView({behavior:'smooth'})">Book an Appointment</button>
+        <button class="btn-ghost" onclick="document.getElementById('services').scrollIntoView({behavior:'smooth'})">View Services</button>
+      </div>
+    </div>
+    <div class="hero-art">
+            <img class="photo" src="https://astriohospitals.com/wp-content/uploads/2026/05/Home-sect-image-1-1024x772.webp" alt="Doctors at the clinic" width="1024" height="772" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
+      <div class="status-card">
+        <div class="row"><span class="dot"></span>Open for appointments</div>
+        <div class="big" id="hours-display">…</div>
+        <div class="sub">Booked in 30-minute slots</div>
+        <svg class="pulse" viewBox="0 0 300 36"><path d="M0,18 L300,18"/></svg>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ============ TRUST STRIP ============ -->
+<div class="strip">
+  <div class="wrap" style="fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round">
+    <div><svg><use href="#i-cal"/></svg>Online booking</div>
+    <div><svg><use href="#i-clock"/></svg>30-minute slots</div>
+    <div><svg><use href="#i-shield"/></svg>Experienced doctors</div>
+    <div><svg><use href="#i-heart"/></svg>Compassionate care</div>
+  </div>
+</div>
+
+<!-- ============ ABOUT ============ -->
+<section class="section" id="about">
+  <div class="wrap about">
+        <img class="photo" src="https://astriohospitals.com/wp-content/uploads/2026/05/home-sec-1-1024x899.webp" alt="Doctors in a bright medical office" width="1024" height="899" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.visibility='hidden'">
+    <div>
+      <span class="eyebrow">About us</span>
+      <h2>If you need care, we're right here</h2>
+      <p>It's not about machines or big setups. At the end of the day, it's people taking care of people.</p>
+      <p>Most patients walk in worried or unsure. So we keep it simple: we listen, we explain, and then we treat.</p>
+      <ul class="ticks">
+        <li>Doctors who take time to understand your problem</li>
+        <li>Clear explanations before any treatment</li>
+        <li>Easy online booking with confirmed time slots</li>
+      </ul>
+      <button class="btn-primary" onclick="document.getElementById('booking').scrollIntoView({behavior:'smooth'})">Book a Visit</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SERVICES ============ -->
+<section class="section section-alt" id="services">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">What we do</span>
+      <h2>Our services</h2>
+    </div>
+    <div class="services-grid" id="services-grid"><!-- injected by JS from SERVICES array --></div>
+  </div>
+</section>
+
+<!-- ============ WHY CHOOSE US ============ -->
+<section class="section">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">What we treat</span>
+      <h2>Our specialties</h2>
+    </div>
+    <div class="three">
+      <div class="item pic"><img class="photo" src="https://astriohospitals.com/wp-content/uploads/2026/05/pain-clinic.png" alt="General Medicine and Pain Clinic" width="800" height="560" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.visibility='hidden'"><div class="txt"><h3>General Medicine and Pain Clinic</h3><p>Care for everyday health needs, from diagnosis and chronic conditions to pain relief.</p></div></div>
+      <div class="item pic"><img class="photo" src="https://astriohospitals.com/wp-content/uploads/2026/05/Pediatric-Care.png" alt="Pediatric Care" width="800" height="560" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.visibility='hidden'"><div class="txt"><h3>Pediatric Care</h3><p>A friendly approach to the health and growth of infants, children and teenagers.</p></div></div>
+      <div class="item pic"><img class="photo" src="https://astriohospitals.com/wp-content/uploads/2026/05/Specialized-Care.png" alt="Specialized Care" width="800" height="560" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.visibility='hidden'"><div class="txt"><h3>Specialized Care</h3><p>Women's health, urinary care, and bone and joint treatment, delivered with compassion.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SUPPORT SERVICES ============ -->
+<section class="section support" id="support">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Support</span>
+      <h2>Support for you and your family</h2>
+    </div>
+    <div class="icons" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round">
+      <div><svg><use href="#i-phone"/></svg>Patient care calls</div>
+      <div><svg><use href="#i-flask"/></svg>Laboratory services</div>
+      <div><svg><use href="#i-scan"/></svg>Diagnostic imaging</div>
+      <div><svg><use href="#i-pill"/></svg>Pharmacy</div>
+      <div><svg><use href="#i-amb"/></svg>Emergency transport</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ BOOKING ============ -->
+<section class="section section-alt" id="booking">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Get started</span>
+      <h2>Book an appointment</h2>
+    </div>
+    <div class="booking-layout">
+      <div class="card">
+        <form id="booking-form" novalidate>
+          <div class="field-row">
+            <div class="field" data-field="name">
+              <label for="p-name">Full name</label>
+              <input type="text" id="p-name" name="name" placeholder="e.g. Priya Sharma" required>
+              <div class="error-text">Please enter your name.</div>
+            </div>
+            <div class="field" data-field="phone">
+              <label for="p-phone">Phone number</label>
+              <input type="tel" id="p-phone" name="phone" placeholder="10-digit mobile number" required>
+              <div class="error-text">Please enter a valid 10-digit phone number.</div>
+            </div>
+          </div>
+          <div class="field" data-field="service">
+            <label for="p-service">Service</label>
+            <select id="p-service" name="service" required></select>
+            <div class="error-text">Please choose a service.</div>
+          </div>
+          <div class="field-row">
+            <div class="field" data-field="date">
+              <label for="p-date">Preferred date</label>
+              <input type="date" id="p-date" name="date" required>
+              <div class="error-text">Please pick a date.</div>
+            </div>
+            <div class="field" data-field="time">
+              <label for="p-time">Preferred time slot</label>
+              <select id="p-time" name="time" required></select>
+              <div class="error-text">Please choose a time slot.</div>
+            </div>
+          </div>
+          <div class="field" data-field="notes">
+            <label for="p-notes">Notes / symptoms <span class="hint">(optional)</span></label>
+            <textarea id="p-notes" name="notes" placeholder="Anything the doctor should know beforehand"></textarea>
+          </div>
+          <button type="submit" class="submit-btn" id="submit-btn">Confirm Appointment</button>
+          <p class="form-note">You'll get a booking reference on-screen once confirmed.</p>
+        </form>
+
+        <div class="confirm" id="confirm-box">
+          <div class="check">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#0F6E6E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <h3>Appointment requested</h3>
+          <p id="confirm-detail">We've saved your booking.</p>
+          <div class="ref-code" id="ref-code">SAF-000000</div>
+          <div><button class="btn-ghost" onclick="resetBookingForm()">Book Another Appointment</button></div>
+        </div>
+      </div>
+
+      <div class="card summary-card">
+        <h3>Before you book</h3>
+        <ul class="summary-list">
+          <li><span class="ico">1.</span><span>Choose a service and your preferred date &amp; time slot.</span></li>
+          <li><span class="ico">2.</span><span>We'll confirm by phone if your exact slot needs adjusting.</span></li>
+          <li><span class="ico">3.</span><span>Arrive 10 minutes early with any previous reports, if applicable.</span></li>
+          <li><span class="ico">4.</span><span>Reschedules or cancellations: just call the clinic directly.</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CLINIC INFO ============ -->
+<section class="section" id="clinic-info">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Good to know</span>
+      <h2>Clinic info</h2>
+    </div>
+    <div class="info-grid">
+      <div class="info-card"><h3>Hours</h3><p id="info-hours-open"></p><p id="info-hours-closed"></p></div>
+      <div class="info-card"><h3>Contact</h3><p id="info-phone" style="display:none;"></p><p id="info-address" style="display:none;"></p></div>
+      <div class="info-card"><h3>About</h3><p id="info-tagline"></p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CALL BANNER ============ -->
+<div class="callbar">
+  <div class="wrap">
+    <h2>Ready to see a doctor?</h2>
+    <button class="btn-primary" onclick="document.getElementById('booking').scrollIntoView({behavior:'smooth'})">Book Appointment</button>
+  </div>
+</div>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <div class="wrap foot-grid">
+    <div>
+      <h4 id="footer-clinic-name"></h4>
+      <p id="footer-tagline"></p>
+    </div>
+    <div>
+      <h4>Quick links</h4>
+      <ul>
+        <li><a href="#about">About</a></li>
+        <li><a href="#services">Services</a></li>
+        <li><a href="#booking">Book an appointment</a></li>
+        <li><a href="#clinic-info">Clinic info</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Contact</h4>
+      <ul>
+        <li id="footer-phone" style="display:none;"></li>
+        <li id="footer-address" style="display:none;"></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Hours</h4>
+      <ul>
+        <li id="footer-hours-open"></li>
+        <li id="footer-hours-closed"></li>
+      </ul>
+    </div>
+  </div>
+  <div class="wrap foot-bottom">
+    © <span id="year"></span> <span id="footer-copy-name"></span>. Built with care.
+    <br>Developed by Aivora Systems - Trichy, Contact No: 8870454942
+  </div>
+</footer>
+
+<script>
+  document.getElementById('year').textContent = new Date().getFullYear();
+
+  /* ============================================================
+     TODO — PLUG IN YOUR SUPABASE PROJECT
+     Get these from: Supabase Dashboard → Project Settings → API
+     ============================================================ */
+  const SUPABASE_URL = "https://fnhrhwetirpibloszobv.supabase.co";
+  const SUPABASE_ANON_KEY = "sb_publishable_FTES6iQh4D-y6JtdD3LmDA_4hTA56A4";
+
+  const { createClient } = supabase;
+  const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+  /* ============================================================
+     SERVICES — loaded only from the SAFServices table in Supabase
+     (managed from admin.html). No hardcoded list.
+     ============================================================ */
+  let SERVICES = [];
+  let SERVICES_STATUS = 'loading'; // 'loading' | 'ready' | 'error'
+
+  // ---- Clinic hours come only from the SAFSettings table (no hardcoded values) ----
+  let OPEN_TIME = null;      // 24hr HH:MM, set from SAFSettings.opening_time
+  let CLOSE_TIME = null;     // 24hr HH:MM, set from SAFSettings.closing_time
+  let SETTINGS_STATUS = 'loading'; // 'loading' | 'ready' | 'error'
+
+  const grid = document.getElementById('services-grid');
+  const serviceSelect = document.getElementById('p-service');
+  const timeSelect = document.getElementById('p-time');
+  const dateInput = document.getElementById('p-date');
+
+  // ---- Render service cards + <select> options from current SERVICES array ----
+  function renderServices(){
+    grid.innerHTML = '';
+
+    if (!SERVICES.length) {
+      const msg = SERVICES_STATUS === 'loading' ? 'Loading services…'
+                : SERVICES_STATUS === 'error'   ? 'Could not load services right now. Please try again later.'
+                : 'No services available yet.';
+      grid.innerHTML = `<p style="color:var(--ink-soft);">${msg}</p>`;
+      serviceSelect.innerHTML = `<option value="" disabled selected>No services available</option>`;
+      return;
+    }
+
+    SERVICES.forEach(s => {
+      const card = document.createElement('div');
+      card.className = 'service-card';
+      card.innerHTML = `
+        <div class="top"><h3>${s.name}</h3><span class="price">₹${s.price}</span></div>
+        <p>${s.desc}</p>
+        <button type="button" class="book-link" data-service="${s.name}">Book this →</button>
+      `;
+      grid.appendChild(card);
+    });
+
+    serviceSelect.innerHTML = `<option value="" disabled selected>Choose a service</option>` +
+      SERVICES.map(s => `<option value="${s.name}">${s.name} — ₹${s.price}</option>`).join('');
+  }
+  grid.addEventListener('click', e => {
+    const btn = e.target.closest('.book-link');
+    if(!btn) return;
+    document.getElementById('p-service').value = btn.dataset.service;
+    document.getElementById('booking').scrollIntoView({behavior:'smooth'});
+  });
+
+  // ---- Build & render time slots based on OPEN_TIME / CLOSE_TIME, every 30 min ----
+  function to12hr(h, m){
+    const period = h < 12 ? 'AM' : 'PM';
+    const hour12 = h % 12 === 0 ? 12 : h % 12;
+    return `${hour12}:${m === 0 ? '00' : String(m).padStart(2,'0')} ${period}`;
+  }
+  function renderTimeSlots(){
+    if (!OPEN_TIME || !CLOSE_TIME) {
+      timeSelect.innerHTML = `<option value="" disabled selected>${SETTINGS_STATUS === 'error' ? 'Times unavailable' : 'Loading times…'}</option>`;
+      if (SETTINGS_STATUS === 'error') document.getElementById('hours-display').textContent = '—';
+      return;
+    }
+    const [openH, openM] = OPEN_TIME.split(':').map(Number);
+    const [closeH, closeM] = CLOSE_TIME.split(':').map(Number);
+    const slots = [];
+    let h = openH, m = openM;
+    while (h < closeH || (h === closeH && m <= closeM)) {
+      slots.push(to12hr(h, m));
+      m += 30;
+      if (m === 60) { m = 0; h += 1; }
+    }
+    timeSelect.innerHTML = `<option value="" disabled selected>Choose a time</option>` +
+      slots.map(t => `<option value="${t}">${t}</option>`).join('');
+
+    document.getElementById('hours-display').textContent = `${to12hr(openH, openM)} – ${to12hr(closeH, closeM)}`;
+  }
+
+  // ---- When a date is picked, grey out times that are already booked ----
+  async function markBookedSlots(dateValue){
+    if (!dateValue) return;
+    try {
+      const { data, error } = await db.from('SAFAppointment')
+        .select('appointment_time').eq('appointment_date', dateValue);
+      if (error) { console.warn('Could not check booked slots:', error.message); return; }
+
+      const bookedTimes = new Set((data || []).map(r => r.appointment_time));
+      Array.from(timeSelect.options).forEach(opt => {
+        if (!opt.value) return;
+        if (bookedTimes.has(opt.value)) {
+          opt.disabled = true;
+          opt.textContent = `${opt.value} — Booked`;
+        } else {
+          opt.disabled = false;
+          opt.textContent = opt.value;
+        }
+      });
+      // If the currently selected time just became booked, clear it
+      if (bookedTimes.has(timeSelect.value)) timeSelect.value = '';
+    } catch (e) {
+      console.warn('Unexpected error checking booked slots.', e);
+    }
+  }
+
+  dateInput.addEventListener('change', () => markBookedSlots(dateInput.value));
+
+  // ---- Date field: default min = today ----
+  dateInput.min = new Date().toISOString().split('T')[0];
+
+  // ---- Turn a clinic name into 2-3 letter initials for the logo badge ----
+  function getInitials(name){
+    const words = (name || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return '';
+    if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+    return words.slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  }
+
+  // ---- Apply clinic settings (name, tagline, hours) fetched from Supabase ----
+  function applySettings(s){
+    if(!s) return;
+    document.getElementById('site-name').textContent = s.clinic_name;
+    document.getElementById('site-tag').textContent = s.tagline;
+    document.getElementById('hero-eyebrow').textContent = s.clinic_name;
+    document.getElementById('footer-clinic-name').textContent = s.clinic_name;
+    document.getElementById('footer-tagline').textContent = s.tagline + '.';
+    document.getElementById('footer-copy-name').textContent = s.clinic_name;
+    document.getElementById('brand-mark').textContent = getInitials(s.clinic_name);
+    document.getElementById('footer-hours-open').textContent = `${s.working_days}: ${to12hr(...s.opening_time.split(':').map(Number))} – ${to12hr(...s.closing_time.split(':').map(Number))}`;
+    document.getElementById('footer-hours-closed').textContent = s.closed_note;
+    document.getElementById('info-hours-open').textContent = `${s.working_days}: ${to12hr(...s.opening_time.split(':').map(Number))} – ${to12hr(...s.closing_time.split(':').map(Number))}`;
+    document.getElementById('info-hours-closed').textContent = s.closed_note;
+    document.getElementById('info-tagline').textContent = s.tagline;
+    // Contact number and address: shown only when filled in on the admin panel
+    [['info-phone','footer-phone', s.ContactNo, 'Phone'], ['info-address','footer-address', s.address, 'Address']].forEach(([a, b, value, label]) => {
+      [a, b].forEach(id => {
+        const el = document.getElementById(id);
+        el.textContent = value ? `${label}: ${value}` : '';
+        el.style.display = value ? '' : 'none';
+      });
+    });
+    document.title = `${s.clinic_name} — Book an Appointment`;
+
+    OPEN_TIME = s.opening_time;
+    CLOSE_TIME = s.closing_time;
+    SETTINGS_STATUS = 'ready';
+  }
+
+  // ---- Load clinic info and services from Supabase ----
+  async function loadLiveData(){
+    try {
+      const { data: settings, error } = await db.from('SAFSettings').select('*').eq('id', 1).single();
+      console.log('SAFSettings fetch:', { settings, error });
+      if (error) {
+        console.warn('Could not load SAFSettings. Error:', error.message);
+        SETTINGS_STATUS = 'error';
+      } else if (settings) {
+        applySettings(settings);
+      }
+    } catch (e) {
+      console.warn('Unexpected error loading SAFSettings.', e);
+      SETTINGS_STATUS = 'error';
+    }
+
+    try {
+      const { data: services, error } = await db.from('SAFServices')
+        .select('*').eq('is_active', true).order('sort_order', { ascending: true });
+      console.log('SAFServices fetch:', { services, error });
+      if (error) {
+        console.warn('Could not load SAFServices. Error:', error.message);
+        SERVICES_STATUS = 'error';
+      } else {
+        SERVICES = (services || []).map(s => ({ name: s.name, price: s.price, desc: s.description || '' }));
+        SERVICES_STATUS = 'ready';
+      }
+    } catch (e) {
+      console.warn('Unexpected error loading SAFServices.', e);
+      SERVICES_STATUS = 'error';
+    }
+
+    renderServices();
+    renderTimeSlots();
+  }
+
+  // Render the loading state first, then fill everything in from Supabase.
+  renderServices();
+  renderTimeSlots();
+  loadLiveData();
+
+  // ---- Validation + submit ----
+  const form = document.getElementById('booking-form');
+  const submitBtn = document.getElementById('submit-btn');
+  const confirmBox = document.getElementById('confirm-box');
+
+  function setInvalid(fieldName, isInvalid){
+    const wrap = form.querySelector(`[data-field="${fieldName}"]`);
+    if(wrap) wrap.classList.toggle('invalid', isInvalid);
+  }
+
+  function validate(data){
+    let ok = true;
+    if(!data.name.trim()){ setInvalid('name', true); ok = false; } else setInvalid('name', false);
+
+    const phoneDigits = data.phone.replace(/\D/g,'');
+    if(phoneDigits.length !== 10){ setInvalid('phone', true); ok = false; } else setInvalid('phone', false);
+
+    if(!data.service){ setInvalid('service', true); ok = false; } else setInvalid('service', false);
+    if(!data.date){ setInvalid('date', true); ok = false; } else setInvalid('date', false);
+
+    const timeField = form.querySelector('[data-field="time"] .error-text');
+    if (timeField) timeField.textContent = 'Please choose a time slot.';
+    if(!data.time){ setInvalid('time', true); ok = false; } else setInvalid('time', false);
+    return ok;
+  }
+
+  function makeReference(){
+    const rand = Math.floor(100000 + Math.random() * 900000);
+    return `SAF-${rand}`;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const data = Object.fromEntries(fd.entries());
+
+    if(!validate(data)) return;
+
+    const reference = makeReference();
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Booking…';
+
+    try {
+      // Final check right before saving, in case someone else booked
+      // this exact slot in the moments since the page loaded.
+      const { data: clash, error: clashError } = await db.from('SAFAppointment')
+        .select('id').eq('appointment_date', data.date).eq('appointment_time', data.time);
+      if (clashError) throw clashError;
+
+      if (clash && clash.length > 0) {
+        setInvalid('time', true);
+        const timeField = form.querySelector('[data-field="time"] .error-text');
+        if (timeField) timeField.textContent = 'This slot was just booked by someone else. Please pick another time.';
+        await markBookedSlots(data.date);
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Confirm Appointment';
+        return;
+      }
+
+      const { error } = await db.from('SAFAppointment').insert([{
+        reference: reference,
+        patient_name: data.name.trim(),
+        phone: data.phone.trim(),
+        service: data.service,
+        appointment_date: data.date,
+        appointment_time: data.time,
+        notes: data.notes ? data.notes.trim() : null
+      }]);
+
+      if (error) throw error;
+
+      // Success — show confirmation state
+      document.getElementById('ref-code').textContent = reference;
+      document.getElementById('confirm-detail').textContent =
+        `We've saved your ${data.service} appointment for ${data.date} at ${data.time}.`;
+      form.style.display = 'none';
+      confirmBox.classList.add('show');
+
+    } catch (err) {
+      console.error(err);
+      alert('Something went wrong saving your appointment. Please check your connection and try again.');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Confirm Appointment';
+    }
+  });
+
+  window.resetBookingForm = function(){
+    form.reset();
+    form.style.display = 'block';
+    confirmBox.classList.remove('show');
+    document.querySelectorAll('.field.invalid').forEach(f => f.classList.remove('invalid'));
+    dateInput.min = new Date().toISOString().split('T')[0];
+    const timeField = form.querySelector('[data-field="time"] .error-text');
+    if (timeField) timeField.textContent = 'Please choose a time slot.';
+    renderTimeSlots();
+  };
+</script>
+
+</body>
+</html>
